@@ -1,0 +1,752 @@
+---
+title: "Analiza determinantów dzietności w Polsce"
+author: "Łukasz Maczek, Szymon Duliński"
+date: "2025-12-06"
+output: 
+  pdf_document:
+    toc: true
+    number_sections: true
+---
+
+\newpage
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+# Przygotowanie do zadania
+```{r, warning=FALSE, message=FALSE}
+library(readxl)
+library(plm)
+library(psych)
+library(dplyr)
+library(ggplot2)
+library(lmtest)
+library(sandwich)
+library(tseries)
+library(nortest)
+dane=read_excel("Duliński_Maczek_projekt.xlsx", sheet = "Wszystko")
+```
+
+```{r}
+dane_panel = pdata.frame(dane,
+                         index = c("województwo", "rok"),
+                         row.names = T)
+```
+
+## Opis zmiennych
+
+W modelu skorzystano z danych, które wpływają na dzietność w Polsce. Badany współczynnik dzietności oznacza liczbę dzieci, które urodziłaby przeciętnie kobieta w ciągu całego okresu rozrodczego (15-49 lat) [Bank Danych Lokalnych GUS]. Zbiór posiada 224 obserwacje. Model oparty został na danych zgromadzonych na przestrzeni 14 lat (2010-2023). Zbiór składa się z 10 zmiennych numerycznych: wskaźnik urbanizacji (w %), liczba przychodni na 10 tys. osób, przeciętne wynagrodzenie, współczynnik feminizacji, liczba położnych na 10 tys. osób, liczba przedszkoli na 10 tys. osób, średnia cena za metr kwadratowy mieszkania, liczba rozwodów na 10 tys. osób, Produkt Krajowy Brutto (PKB) na 1 mieszkańca oraz stopa bezrobocia (w %).
+
+W badaniu przyjęto poziom istotności na poziomie $\alpha = 0.05$
+
+Tabela poniżej prezentuje podstawowe miary położenia i zmienności dla analizowanych zmiennych:
+
+## Analiza zmiennych
+
+```{r}
+describe(dane_panel)
+```
+
+Analiza statystyk opisowych wskazuje na silne zróżnicowanie ekonomiczne polskich regionów. Rozkłady zmiennych finansowych, takich jak PKB czy wynagrodzenia, cechują się asymetrią, co oznacza, że średnie wyniki krajowe są zawyżane przez nieliczne, najbogatsze województwa, podczas gdy większość regionów plasuje się poniżej tej średniej
+
+Równie głębokie dysproporcje widoczne są na rynku pracy, gdzie stopa bezrobocia waha się od niespełna 3% do ponad 21%, co świadczy o występowaniu obszarów zarówno z pełnym zatrudnieniem. Koszty życia są ściśle powiązane z tym podziałem, na co wskazuje duża rozpiętość cen mieszkań i ich koncentracja w najbogatszych ośrodkach
+
+## Współczynnik zmienności
+```{r}
+apply(dane[,3:12], 2, function(x) sd(x, na.rm = TRUE) / mean(x, na.rm = TRUE))
+```
+
+Współczynnik feminizacji charakteryzuje się śladową zmiennością (1,5%), co oznacza, że proporcja kobiet do mężczyzn jest niemal identyczna we wszystkich badanych regionach i niezależna od ich sytuacji gospodarczej, więc w dalszej analizie nie bierzemy jej pod uwagę
+
+```{r}
+dane = dane[,!names(dane) %in% "wsp_feminizacji"]
+
+dane_panel = pdata.frame(dane,
+                         index = c("województwo", "rok"),
+                         row.names = T)
+```
+
+## Analiza zależności między zmiennymi
+
+```{r}
+cor(dane[ , !names(dane) %in% c("dzietnosc", "województwo", "rok")], 
+    use = "pairwise.complete.obs")
+```
+
+Macierz korelacji określa zmienne takie jak PKB, wynagrodzenia oraz średnia cena m², że są ze sobą bardzo mocno powiązane dodatnio (współczynniki rzędu 0,80–0,92). Oznacza to, że regiony o wysokim PKB automatycznie charakteryzują się wyższymi zarobkami, ale jednocześnie znacznie wyższymi kosztami zakupu nieruchomości
+
+Na drugim biegunie znajduje się stopa bezrobocia, która wykazuje silną korelację ujemną z dobrobytem (ok. -0,74 z wynagrodzeniami i -0,73 z PKB). Potwierdza to, że wysokie bezrobocie jest głównym hamulcem rozwoju, współwystępującym z niższymi płacami i słabszą infrastrukturą (ujemny związek z liczbą przedszkoli).
+
+W sferze społecznej na uwagę zasługuje wyraźna dodatnia korelacja wskaźnika urbanizacji z liczbą rozwodów (0,67), co sugeruje, że w województwach bardziej zurbanizowanych relacje rodzinne są statystycznie mniej trwałe niż na terenach wiejskich
+
+# Modele
+
+## Model regresji łącznej
+```{r}
+model_OLS = plm(dzietnosc ~ wsk_urbanizacji + przychodnie + wynagrodzenia + 
+                  polozne + przedszkola + sr_cena_m2 + rozwody + 
+                  pkb + st_bezrobocia,
+               data = dane_panel,
+               model = "pooling") 
+summary(model_OLS)
+```  
+
+Zbudowany model regresji łącznej wyjaśnia 55% zmienności współczynnika dzietności.Analiza wyników estymacji modelu pozwala stwierdzić, które czynniki mają wpływ na poziom dzietności. Najwyższą istotność statystyczną, oznaczoną w modelu, wykazują stopa bezrobocia, poziom wynagrodzeń oraz średnia cena mieszkań. 
+
+Do grupy czynników istotnych statystycznie należą również PKB oraz wskaźnik urbanizacji, natomiast zmienne opisujące infrastrukturę społeczną nie osiągnęły wymaganego progu istotności, co oznacza, że ich wpływ na badaną zmienną w tym modelu nie został potwierdzony.
+
+## Model z efektami ustalonymi jednokierunkowy
+
+```{r}
+model_FE_oneway = plm(dzietnosc ~ wsk_urbanizacji + przychodnie + wynagrodzenia + 
+                        polozne + przedszkola + sr_cena_m2 + rozwody + 
+                        pkb + st_bezrobocia,
+                data = dane_panel,
+                model="within",
+                effect = "individual")
+summary(model_FE_oneway)
+```
+
+Zastosowanie modelu z efektami ustalonymi wpłynęło na znaczącą zmianę wyników i ujawniło ukryte wcześniej zależności. Model ten wyjaśnia blisko 64% zmienności badanego zjawiska i w przeciwieństwie do poprzedniej analizy wykazuje, że infrastruktura społeczna odgrywa istotną rolę w kształtowaniu dzietności. Kluczowym wnioskiem jest potwierdzenie silnego, pozytywnego i wysoce istotnego statystycznie wpływu dostępności przedszkoli na liczbę urodzeń. Jednocześnie analiza wykazała, że wzrost liczby rozwodów oraz liczby przychodni, jest istotnie powiązany ze spadkiem dzietności. Czynniki ekonomiczne, takie jak stopa bezrobocia i poziom wynagrodzeń, utrzymały swój bardzo silny, ujemny wpływ na decyzje prokreacyjne, natomiast po uwzględnieniu specyfiki regionów średnia cena mieszkań przestała być istotnym statystycznie determinantem dzietności
+
+## Model z efektami ustalonymi dwukierunkowy
+
+```{r}
+model_FE_twoway = plm(dzietnosc ~ wsk_urbanizacji + przychodnie + wynagrodzenia + 
+                        polozne + przedszkola + sr_cena_m2 + rozwody + 
+                        pkb + st_bezrobocia,
+                      data = dane_panel,
+                      model="within",
+                      effect = "twoways")
+summary(model_FE_twoway)
+```
+
+Rozszerzenie analizy o efekty czasowe (model dwukierunkowy) przyniosło zaskakujące rezultaty i znacząco pogorszyło parametry statystyczne, obniżając poziom wyjaśnianej zmienności do zaledwie 15%. W tym ujęciu zmienił się kierunek oddziaływania czynników ekonomicznych: wysokie ceny mieszkań stały się istotną barierą dla dzietności (wpływ ujemny), natomiast stopa bezrobocia wykazała paradoksalną i trudną do interpretacji dodatnią zależność. Jedynym stabilnym i merytorycznie uzasadnionym wnioskiem płynącym z tego modelu jest potwierdzenie kluczowej roli infrastruktury opiekuńczej, gdyż zwiększona dostępność przedszkoli istotnie sprzyja decyzjom o posiadaniu potomstwa
+
+
+## Model z efektami losowymi jednokierunkowy
+
+```{r}
+model_RE_oneway = plm(dzietnosc ~ wsk_urbanizacji + przychodnie + wynagrodzenia + 
+                        polozne + przedszkola + sr_cena_m2 + rozwody + 
+                        pkb + st_bezrobocia,
+               data = dane_panel,
+               model="random",
+               effect = "individual")
+summary(model_RE_oneway)
+```
+
+Estymacja modelu z efektami losowymi wyjaśnia blisko 60% zmienności współczynnika dzietności i stanowi ważny punkt odniesienia dla wcześniejszych analiz. Model ten potwierdza dominującą rolę czynników ekonomicznych, wskazując na bardzo silny i wysoce istotny statystycznie ujemny wpływ stopy bezrobocia oraz poziomu wynagrodzeń. W tym ujęciu wyraźnie zarysowała się również rola zaplecza społecznego: dostępność przedszkoli oraz liczba położnych okazały się istotnymi czynnikami sprzyjającymi dzietności, co sugeruje, że wsparcie instytucjonalne ma realne znaczenie dla rodzin. Co ciekawe, model wykazał istotny ujemny wpływ liczby rozwodów oraz liczby przychodni na dzietność, natomiast średnia cena mieszkań, która była kluczowa w modelu podstawowym, tutaj przestała być istotna statystycznie.
+
+## Model z efektami losowymi dwukierunkowy
+
+```{r}
+model_RE_twoway = plm(dzietnosc ~ wsk_urbanizacji + przychodnie + wynagrodzenia + 
+                        polozne + przedszkola + sr_cena_m2 + rozwody + 
+                        pkb + st_bezrobocia,
+                      data = dane_panel,
+                      model="random",
+                      effect = "twoways")
+summary(model_RE_twoway)
+```
+
+Rozszerzenie analizy modelu RE o efekty czasowe (model dwukierunkowy) znacząco pogorszyło parametry statystyczne, obniżając poziom wyjaśnianej zmienności do zaledwie 8%. Zmniejszyła się również liczba istotnych zmiennych. Przy przyjętym poziomie istotności 5%, jedynie wskaźnik urbanizacji oraz liczba przedszkoli były istotne statystycznie. Przedstawiony model nie jest dobrze dopasowany do badanego zjawiska dzietności.
+
+
+# Testy - Wybór najlepszego modelu
+
+Aby zbadać po kolei przetestowano parami stworzone modele.
+
+## FE jednokierunkowy vs OLS
+
+Najpierw skorzystano z testu F dla modeli panelowych. Jego hipotezy:
+
+- $H_0$: wszystkie efekty indywidualne są równe 0 -> model regresji łącznej wystarczający
+- $H_1$: przynajmniej 1 efekt indywidualny $\neq0$ -> model FE jednokierunkowy lepszy
+
+```{r}
+pFtest(model_FE_oneway, model_OLS)
+```
+
+Odrzucamy hipotezę zerową, ponieważ wartość p-value jest bliska zeru i znacznie niższa od przyjętego poziomu istotności 5%. Oznacza to, że model z efektami ustalonymi, jednokierunkowy jest statystycznie lepszy od zwykłego modelu OLS, ponieważ uwzględnia zarówno specyfikę poszczególnych województw.
+
+## FE dwukierunkowy vs OLS
+
+Ponownie skorzystano z testu F tym, razem aby sprawdzić czy model FE dwukierunkowy jest lepszy od modelu regresji łącznej. Jego hipotezy:
+
+- $H_0$: wszystkie efekty indywidualne są równe 0 -> model regresji łącznej wystarczający
+- $H_1$: przynajmniej 1 efekt indywidualny lub czasowy $\neq0$ -> model FE dwukierunkowy lepszy
+
+```{r}
+pFtest(model_FE_twoway, model_OLS)
+```
+
+Odrzucamy hipotezę zerową, ponieważ wartość p-value w teście F jest bliska zeru i znacznie niższa od poziomu istotności 0,05. Oznacza to, że model z efektami ustalonymi dwukierunkowy jest statystycznie lepszy od zwykłej regresji łącznej, gdyż specyfika poszczególnych województw i/lub czasu ma istotny wpływ na badane zjawisko
+
+## FE dwukierunkowy vs jednokierunkowy
+
+W kolejnym kroku test F badał, czy lepszy jest model FE jedno lub dwukierunkowy. Hipotezy testu:
+
+- $H_0$: wszystkie efekty czasowe są równe 0 -> model FE jednokierunkowy wystarczający
+- $H_1$: przynajmniej 1 efekt czasowy $\neq0$ -> model FE dwukierunkowy lepszy
+
+```{r}
+pFtest(model_FE_twoway, model_FE_oneway)
+```
+
+Odrzucamy hipotezę zerową, ponieważ wartość p-value jest bliska zeru i znacznie niższa od przyjętego poziomu istotności (p < 2.2e-16). Oznacza to, że model uwzględniający efekty dwukierunkowe jest statystycznie lepszy od modelu jednokierunkowego, co dowodzi, że na poziom dzietności istotny wpływ mają nie tylko różnice między województwami, ale również specyficzne uwarunkowania występujące w poszczególnych latach.
+
+## RE jednokierunkowy vs FE jednokierunkowy
+
+Aby porównać wyniki modelu z efektami ustalonymi i losowymi skorzystano z testu Hausmana. W pierwszym wariancie porównano modele jednokierunkowe. Hipotezy testu:
+
+- $H_0$: brak korelacji między efektami losowymi a regresorami -> RE jednokierunkowy spójny
+- $H_1$: istnieje korelacja -> RE niespójny, należy stosować FE jednokierunkowy
+
+```{r}
+phtest(model_FE_oneway, model_RE_oneway)
+```
+
+Odrzucamy hipotezę zerową, ponieważ wartość p-value jest bliska zeru i znacznie niższa od poziomu istotności (p < 2.2e-16). Oznacza to, że w przypadku modeli uwzględniających czas i regiony, estymator efektów losowych jest niespójny, dlatego statystycznie poprawnym wyborem jest model z efektami ustalonymi dwukierunkowy
+
+## RE dwukierunkowy vs FE dwukierunkowy
+
+Następnie test Hausmana pozwolił wskazać, czy lepszy jest model RE czy FE dwukierunkowy. Hipotezy testu:
+
+- $H_0$: brak korelacji między efektami losowymi (indywidualnymi i czasowymi) a regresorami -> RE dwukierunkowy spójny
+- $H_1$: istnieje korelacja -> RE niespójny, należy stosować FE dwukierunkowy
+
+```{r}
+phtest(model_FE_twoway, model_RE_twoway)
+```
+
+W porównaniu modeli jednokierunkowych również odrzucamy hipotezę zerową, gdyż otrzymana wartość p-value jest rzędu $10^{-15}$, co wskazuje na wysoką istotność statystyczną. Wynik ten definitywnie przesądza, że model z efektami losowymi daje wyniki obciążone błędem, a do ostatecznej interpretacji zjawiska należy wykorzystać model z efektami ustalonymi, który lepiej kontroluje specyfikę poszczególnych województw.
+
+## Najlepszy model
+
+Najlepszym modelem okazał się być model FE dwukierunkowy. Wskazuje to na fakt, że na opisywanie zjawiska dzietności ma wpływ zarówno aspekt przestrzenny (województwo), ale także czasowy (rok).
+
+```{r}
+model_FE_twoway = plm(dzietnosc ~ wsk_urbanizacji + przychodnie + wynagrodzenia + polozne + przedszkola +
+                        sr_cena_m2 + rozwody + pkb + st_bezrobocia,
+                      data = dane_panel,
+                      model="within",
+                      effect = "twoways")
+summary(model_FE_twoway)
+```
+
+Jednakże nie wszystkie zmienne objaśniające są istotne w modelu. Pozbyto się zatem z modelu zmiennych: przychodnie, wynagrodzenia, rozwody i pkb.
+
+```{r}
+model_FE_twoway_final = plm(dzietnosc ~ wsk_urbanizacji + polozne + przedszkola +
+                        sr_cena_m2 + st_bezrobocia,
+                      data = dane_panel,
+                      model="within",
+                      effect = "twoways")
+summary(model_FE_twoway_final)
+```
+
+Estymacja finalnego modelu dwukierunkowego, mimo niskiego stopnia dopasowania na poziomie około 15%, pozwoliła na zidentyfikowanie pięciu kluczowych czynników, które w sposób istotny statystycznie wpływają na poziom dzietności. Wszystkie uwzględnione w badaniu zmienne, czyli urbanizacja, liczba położnych, przedszkola, ceny mieszkań oraz bezrobocie, osiągnęły wymagany próg istotności, co potwierdza ich oddziaływanie na dzietność
+
+Analiza wykazała, że rosnące ceny nieruchomości stanowią poważną barierę dla zakładania rodziny, gdyż korelują one ujemnie z liczbą urodzeń. Na przeciwnej stronie znajduje się infrastruktura opiekuńcza, ponieważ większa dostępność przedszkoli ma jednoznacznie pozytywny wpływ na decyzje o posiadaniu potomstwa
+
+Zaskakującym, lecz statystycznie pewnym wnioskiem z tego modelu jest dodatni wpływ stopy bezrobocia oraz wskaźnika urbanizacji na dzietność. Ostatecznie badanie sugeruje, że najskuteczniejszą drogą do poprawy wskaźników demograficznych jest łączenie polityki mieszkaniowej z inwestycjami w opiekę przedszkolną
+
+# Weryfikacja najlepszego modelu
+
+Po wybraniu najlepszego modelu przeprowadzono jego weryfikację poprzez:
+
+- zbadanie autokorelacji składnika losowego
+- zbadanie heteroskedastyczności składnika losowego
+- zbadanie normalności rozkładu reszt
+
+## Testowanie autokorelacji
+
+```{r}
+#Badanie autokorelacji
+dane_panel$res = residuals(model_FE_twoway_final)
+dane_panel$res1 = lag(dane_panel$res) # nie działa
+dane_panel[which(dane_panel$rok == 2010), "res1"] = NA
+```
+
+W celu zbadania wystepowania autokorelacji składnika losowego, skorzystano z dwóch testów statystycznych: Wooldridge'a oraz Breuscha-Godfreya, a także stworzono model liniowy w celu sprawdzenia, czy reszty są zależne od reszt wcześniejszych.
+
+```{r}
+#Autokorelacja I rzędu
+summary(lm(res~ -1 + res1, data=dane_panel)) #reszty opóźnione o 1 są istotnie związane z resztami
+```
+
+Model wykazał, że reszty opóźnione o 1 są istotnie związane z resztami. Wskazuje to na występowanie autokorelacji I rzędu.
+
+```{r}
+#wynika z tego, że występuje autokorelacja pierwszego rzędu
+pwartest(model_FE_twoway_final)
+```
+
+Test Wooldridge'a stosowany jest jedynie na modelach z efektami ustalonymi (FE) i pozwala sprawdzić występowanie autokorelacji I rzędu. Jego hipotezy to:
+
+- $H_0$: nie występuje autokorelacja I rzędu składnika losowego
+- $H_1$: występuje autokorelacja I rzędu składnika losowego
+
+Przeprowadzony test odrzucił hipotezę główną, co wskazuje na występowanie autokorelacji pierwszego rzędu.
+
+```{r}
+#Test Breuscha-Godfrey'a
+pbgtest(model_FE_twoway_final, order=1) # występuje autokorelacja I rzędu
+pbgtest(model_FE_twoway_final, order=2) # autokorelacja do rzędu II
+pbgtest(model_FE_twoway_final, order=3)
+```
+
+Skorzystano również z testu Breuscha-Godfreya, który służy do badania autokorelacji składnika losowego wyższych rzędów (ale także I rzędu). Test posiada następujące hipotezy:
+
+- $H_0$: W modelu nie występuje autokorelacja reszt
+- $H_1$: W modelu występuje autokorelacja reszt
+
+Zbadano występowanie autokorelacji do III rzędu i test wykazał występowanie autokorelacji właśnie do tego rzędu. Sugeruje to, że model posiada silny problem z autokorelacją, która sięga także wyższych rzędów składnika losowego.
+
+Występowanie autokorelacji widać także na poniższym wykresie:
+
+```{r}
+acf(dane_panel$res, plot = T, main = "Wykres autokorelacji")
+```
+
+Przedział ufności jest przekroczony w wielu miejscach wykresu, co wskazuje na silną autokorelację skłądnika losowego.
+
+### Próba przekształcenia zmiennej objaśnianej i objaśniających
+
+**Zlogarytmizowanie zmiennej objaśnianej**
+
+```{r}
+# przekształcanie zmiennych (logarytm z zmiennej zależnej)
+model_FE_twoway_final = plm(log(dzietnosc) ~ wsk_urbanizacji + polozne + przedszkola +
+                              sr_cena_m2 + st_bezrobocia,
+                            data = dane_panel,
+                            model="within",
+                            effect = "twoways")
+summary(model_FE_twoway_final) #zlogarytmizowanie zmiennej zależnej nieco poprawiło wyniki modelu (większe R^2)
+
+#Test Breuscha-Godfrey'a dla przekształconego y
+pbgtest(model_FE_twoway_final, order=1) #autokorelacja I rzędu
+pbgtest(model_FE_twoway_final, order=2) # autokorelacja do rzędu II
+pbgtest(model_FE_twoway_final, order=3) # autokorelacja do rzędu III
+```
+
+Autokorelacja nadal występuje, jednak p-value w teście Breuscha-Godfrey'a jest trochę mniejsze,
+poprawił się też odrobinę współczynnik determinacji.
+
+**Podniesienie wybranych zmiennych objaśniających do kwadratu**
+
+```{r}
+#Przekształcanie x
+model_FE_twoway_final = plm(log(dzietnosc) ~ wsk_urbanizacji + I(polozne^2) + I(przedszkola^2) +
+                              sr_cena_m2 + st_bezrobocia,
+                            data = dane_panel,
+                            model="within",
+                            effect = "twoways")
+summary(model_FE_twoway_final) #gorsze wyniki dla takiego modelu
+pbgtest(model_FE_twoway_final, order=1) #autokorelacja I rzędu
+pbgtest(model_FE_twoway_final, order=2) # autokorelacja do rzędu II
+pbgtest(model_FE_twoway_final, order=3) # autokorelacja do rzędu III
+```
+
+Autokorelacja nadal występuje.
+
+**Zlogarytmizowanie wybranych zmiennych objaśniających**
+
+```{r}
+model_FE_twoway_final = plm(log(dzietnosc) ~ wsk_urbanizacji + log(polozne) + log(przedszkola) +
+                              sr_cena_m2 + st_bezrobocia,
+                            data = dane_panel,
+                            model="within",
+                            effect = "twoways")
+summary(model_FE_twoway_final) #gorsze R^2
+pbgtest(model_FE_twoway_final, order=1) #autokorelacja I rzędu
+pbgtest(model_FE_twoway_final, order=2) # autokorelacja do rzędu II
+pbgtest(model_FE_twoway_final, order=3) # autokorelacja do rzędu III
+```
+
+Autokorelacja nadal występuje.
+
+Nie udało się usunąć autokorelacji. Może to być zrozumiałe, ponieważ dzietność z przeszłości ma wpływ na obecną dzietność. W takim wypadku ciężko dalej przeprowadzić weryfikację heteroskedastyczności i normalności rozkładu reszt, z uwagi na to, że testy badające te miary bazują na założeniu braku autokorelacji.
+
+
+# Prezentacja ostatecznej postaci modelu
+
+Przy sugerowaniu się wynikami przedstawionego modelu trzeba mieć na uwadze, że wykazywał on silną autokorelację składnika losowego, co prowadzi do zakrzywionych wyników.
+
+Ostateczny model, w którym badana jest procentowa zmiana współczynnika dzietności:
+
+**ln(dzietność) = wskaźnik urbanizacji + liczba położnych na 10 tys. osób + liczba przedszkoli na 10 tys. osób + średnia cena za $m^2$ mieszkania + stopa bezrobocia**
+
+```{r}
+model_FE_twoway_final = plm(log(dzietnosc) ~ wsk_urbanizacji + polozne + przedszkola +
+                              sr_cena_m2 + st_bezrobocia,
+                            data = dane_panel,
+                            model="within",
+                            effect = "twoways")
+summary(model_FE_twoway_final)
+```
+
+## Istotność zmiennych
+
+Zgodnie z przyjętym poziomem istotności $\alpha = 0.05$, wszystkie wymienione zmienne w modelu są istotne. Nawiększą istotnością charakteryzują się jednak stopa bezrobocia, wskaźnik urbanizacji oraz średnia cena za $m^2$ mieszkania.
+
+
+## Współczynnik determinacji $R^2$
+
+Współczynnik determinacji osiąga jedynie niecałe 15% co znaczy, że dzietność jest objaśniana w niskim stopniu poprzez zmienne objaśniające (wskaźnik urbanizacji, liczba położnych na 10 tys. osób, liczba przedszkoli na 10 tys. osób, średnia cena za $m^2$ mieszkania, stopa bezrobocia). Dodatkowo skorygowany $R^2$ osiąga wartość zbliżoną do 0%, co świadczy o słabych wskazaniach modelu.
+
+
+## Interpretacja parametrów modelu
+Interpretacja poszczególnych zmiennych w modelu:
+
+- wzrost wskaźnika urbanizacji o 1 punkt procentowy spowoduje wzrost współczynnika dzietności o 0,0098 procent
+- wzrost liczby położnych na 10 tys. osób o 1 położną spowoduje spadek współczynnika dzietności o 0,001 procent
+- wzrost liczby przedszkoli na 10 tys. osób o 1 przedszkole spowoduje wzrost współczynnika dzietności o 0,04 procent
+- wzrost średniej ceny za $m^2$ mieszkania o 1 zł spowoduje spadek współczynnika dzietności o 0,00002 procent
+- wzrost stopy bezrobocia o 1 punkt procentowy spowoduje wzrost współczynnika dzietności o 0,0076 procent
+
+
+## Efekty indywidualne
+
+Przedstawiono również na wykresie efekty indywidualne (numerki na wykresie odpowiadają poszczególnym województwom ponumerowanym w tabeli poniżej).
+
+```{r}
+#efekty indywidualne
+fe_eff <- fixef(model_FE_twoway_final, effect = "individual")
+fe_vec <- as.numeric(fe_eff)
+
+barplot(fe_vec, las=2, col="skyblue", main="Efekty indywidualne województw",
+        names.arg = 1:16,
+        xlab = "województwa",
+        ylab = "efekt indywidualny")
+
+nazwy_wojewodztw = data.frame(Województwo = c("Dolnośląskie", "Kujawsko-Pomorskie", 
+                                              "Lubelskie", "Lubuskie", "Łódzkie", 
+                                              "Małopolskie", "Mazowieckie", "Opolskie",
+                                              "Podkarpackie", "Podlaskie", "Pomorskie",
+                                              "Śląskie", "Świętokrzyskie", "Warmińsko-Mazurskie", 
+                                              "Wielkopolskie", "Zachodniopomorskie"))
+nazwy_wojewodztw
+```
+
+Na wykresie widać, że wszystkie województwa wykazały ujemne efekty indywidualne, co oznacza, że w każdym z województw dzietność była niższa od średniej panelu po uwzględnieniu zmiennych w modelu. Województwami o najniższych efektach indywidualnych były Dolnośląskie (1), Lubuskie (4), Opolskie (8), Śląskie (12) oraz Zachodniopomorskie (16). Wyniki te pokazują, które województwa miały stosunkowo niższą dzietność w całym okresie 2010–2023, przy uwzględnieniu pozostałych czynników w modelu.
+
+## Efekty czasowe
+
+```{r}
+#efekty czasowe
+time_eff <- fixef(model_FE_twoway_final, effect = "time")
+plot(as.numeric(names(time_eff)), time_eff, type="b", main="Efekty czasowe (lata)",
+     xlab = "lata",
+     ylab = "efekt czasowy")
+```
+
+Analizując efekty czasowe, widać, że w latach 2010–2023 średnia dzietność w Polsce była w większości lat nieco niższa od przewidywanej przez model bazowy (ujemne efekty czasowe). W latach 2015–2017 odnotowano względny wzrost dzietności, po czym nastąpił stopniowy spadek do 2020 roku, a następnie gwałtowny spadek do 2023. Może to być związane z pandemią COVID-19, która pogorszyła warunki do zakładania rodzin i poczęcia potomstwa, jednak jest to jedynie hipoteza interpretacyjna.
+
+
+# Model dynamiczny
+
+Zbudowano także model dynamiczny, aby zbadać w jakim stopniu dzietność z roku poprzedniego opisuje obecną dzietność.
+
+```{r}
+#dzietność z przeszłości
+dane_panel$dzietnosc1 = lag(dane_panel$dzietnosc)
+dane_panel[which(dane_panel$rok == 2010), "dzietnosc1"] = NA
+```
+
+
+## Model Regresji łącznej
+```{r}
+model_dyn_OLS = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + 
+                  przychodnie + polozne + przedszkola +
+                  sr_cena_m2 + rozwody + st_bezrobocia + 
+                  wynagrodzenia + pkb,
+                data = dane_panel,
+                model = "pooling")
+summary(model_dyn_OLS)
+```
+
+Dzietność w modelu regresji łącznej była wyjaśniona w 82%. Istotnymi zmiennymi były dzietnosc z roku poprzedniego, liczba położnych, średnia cena za $m^2$ mieszkania, stopa bezrobocia oraz wynagrodzenia. Jednakże wskazania modelu mogą być zawyżone, na co wskazuje stosunkowo spora suma kwadratów reszt modelu.
+
+## Model FE jednokierunkowy
+
+```{r}
+model_dyn_FE1 = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + 
+                      przychodnie + polozne + przedszkola +
+                      sr_cena_m2 + rozwody + st_bezrobocia + 
+                      wynagrodzenia + pkb,
+                    data = dane_panel,
+                    model = "within",
+                    effect = "individual")
+summary(model_dyn_FE1)
+```
+
+Dzietność w modelu FE jednokierunkowym była wyjaśniona w około 82%. Istotnymi zmiennymi były dzietnosc z roku poprzedniego, liczba przedszkoli, liczba rozwodów, stopa bezrobocia oraz wynagrodzenia.
+
+## Model FE dwukierunkowy
+
+```{r}
+model_dyn_FE2 = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + 
+                      przychodnie + polozne + przedszkola +
+                      sr_cena_m2 + rozwody + st_bezrobocia + 
+                      wynagrodzenia + pkb,
+                    data = dane_panel,
+                    model = "within",
+                    effect = "twoways")
+summary(model_dyn_FE2)
+```
+
+Model FE dwukierunkowy wskazał na mniejszy współczynnik determinacji równy około 41%. W modelu istotną zmienną była jedynie dzietność z roku poprzedniego.
+
+## Model RE jednokierunkowy
+
+```{r}
+model_dyn_RE1 = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + 
+                      przychodnie + polozne + przedszkola +
+                      sr_cena_m2 + rozwody + st_bezrobocia + 
+                      wynagrodzenia + pkb,
+                    data = dane_panel,
+                    model = "random",
+                    effect = "individual")
+summary(model_dyn_RE1)
+```
+
+W modelu RE jednokierunkowym dzietność była wyjaśniona w podobnym stopniu co w przypadku modelu regresji łącznej oraz FE jednokierunkowego w stopniu 82%. Zmiennymi istotnymi były dzietność z roku poprzedniego, liczba położnych, średnia cena za $m^2$ mieszkania, stopa bezrobocia oraz wynagrodzenia. Jednakże wskazania modelu ponownie mogą być zawyżone, na co wskazuje spora suma kwadratów reszt modelu.
+
+## Model RE dwukierunkowy
+
+```{r}
+model_dyn_RE2 = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + 
+                      przychodnie + polozne + przedszkola +
+                      sr_cena_m2 + rozwody + st_bezrobocia + 
+                      wynagrodzenia + pkb,
+                    data = dane_panel,
+                    model = "random",
+                    effect = "twoways")
+summary(model_dyn_RE2)
+```
+
+Model RE dwukierunkowy osiągnął najwyższy współczynnik determinacji równy około 90%. Zmiennymi istotnymi w modelu dzietność z roku poprzedniego, wskaźnik urbanizacji, średnia cena za $m^2$ mieszkania oraz wynagrodzenia.
+
+# Wybór najlepszego modelu
+
+Dla modeli dynamicznych wykorzystano analogiczne testy i hipotezy jak w przypadku poprzednich modeli.
+
+## FE jednokierunkowy vs regresja łączna
+
+```{r}
+pFtest(model_dyn_FE1, model_dyn_OLS)
+```
+
+Odrzucona hipoteza główna co wskazuje na to, że lepszym modelem jest model FE jednokierunkowy.
+
+## FE dwukierunkowy vs regresja łączna
+
+```{r}
+pFtest(model_dyn_FE2, model_OLS)
+```
+
+Odrzucona hipoteza zerowa, czyli lepszym modelem od regresji łącznej jest model FE dwukierunkowy.
+
+## FE dwukierunkowy vs jednokierunkowy
+
+```{r}
+pFtest(model_dyn_FE2, model_dyn_FE1)
+```
+
+Odrzucono hipotezę główną, co wskazuje, że lepszym modelem jest FE dwukierunkowy.
+
+## RE jednokierunkowy vs FE jednokierunkowy
+
+Ponownie skorzystano z testu Hausmana.
+
+```{r}
+phtest(model_dyn_FE1, model_dyn_RE1)
+```
+
+Odrzucona została hipoteza główna, więc lepszym modelem od RE jednokierunkowego jest model FE jednokierunkowy.
+
+## RE dwukierunkowy vs FE dwukierunkowy
+
+```{r}
+phtest(model_dyn_FE2, model_dyn_RE2)
+```
+
+Odrzucona została hipoteza główna, więc lepszym modelem od RE dwukierunkowego jest model FE dwukierunkowy.
+
+## Najlepszy model Dynamiczny -> FE dwukierunkowy
+
+Testy wskazały, że najlepszym modelem jest model FE dwukierunkowy, więc istotny wpływ na model dynamiczny mają zarówno efekty indywidualne jak i czasowe.
+
+```{r}
+model_dyn_FE2 = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + 
+                      przychodnie + polozne + przedszkola +
+                      sr_cena_m2 + rozwody + st_bezrobocia + 
+                      wynagrodzenia + pkb,
+                    data = dane_panel,
+                    model = "within",
+                    effect = "twoways")
+summary(model_dyn_FE2)
+```
+
+Jednakże w przedstawionym modelu sporo zmiennych było nieistotnych, więc usunięto nieistotne zmienne z modelu, co doprowadziło do stworzenia poniższego modelu. Konieczne jednakże było przyjęcie innego poziomu istotności $\alpha=0.1$, z uwagi na to, że gdyby przyjąć bardziej rygorystyczny przedział 5%, w modelu zostałaby jedynie dzietność z roku poprzedniego. Pozostawionymi zmiennymi były wskaźnik urbanizacji oraz liczba przedszkoli na 10 tysięcy osób.
+
+Zatem ostateczny model przedstawia się następująco:
+
+```{r}
+#finalny (Konieczne przyjęcie współczynnika istotności alfa = 0.1)
+model_dyn_finalny = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + przedszkola,
+                    data = dane_panel,
+                    model = "within",
+                    effect = "twoways")
+summary(model_dyn_finalny)
+```
+
+# Weryfikacja najlepszego modelu dynamicznego
+
+## Badanie autokorelacji
+
+Zbadano występowanie autokorelacji rzędu I najpierw przy pomocy testu Wooldridge'a, a następnie Breuscha-Godfreya.
+
+```{r}
+pwartest(model_dyn_finalny)
+```
+
+Test Wooldridge'a nie odrzucił hipotezy głównej i wskazał na brak występowania autokorelacji I rzędu.
+
+Następnie zastosowano test Breuscha-Godfreya kolejno dla rzędu I, II i III.
+
+```{r}
+pbgtest(model_dyn_finalny, order=1) #brak autokorelacji I rzędu
+pbgtest(model_dyn_finalny, order=2) #brak autokorelacji II rzędu
+pbgtest(model_dyn_finalny, order=3) #brak autokorelacji III rzędu
+```
+
+Testy nie wskazały na występowanie autokorelacji dla rzędu I, II i III. Jest to dobrym znakiem dla modelu, co sugeruje, że zastosowanie modelu dynamicznego jest lepszym rozwiązaniem dla zjawiska dzietności niż klasycznego modelu FE dwukierunkowego. Brak autokorelacji pozwala na badanie heteroskedastyczności i normalności rozkładu reszt.
+
+## Badanie heteroskedastyczności
+
+Test Breuscha-Pagana jest jednym z testów, który bada występowanie heteroskedastyczności. Posiada następujące hipotezy:
+
+- $H_0$: brak heteroskedastyczności (wariancja reszt jest stała)
+- $H_1$: występuje heteroskedastyczność
+
+```{r}
+plmtest(model_dyn_finalny, type = "bp")
+```
+
+Test Breuscha-Pagan wskazał na brak występowania heteroskedastyczności.
+
+Następnie zbadano występowanie heteroskedastyczności testem White'a. Jego hipotezy:
+
+- $H_0$: brak heteroskedastyczności (wariancja reszt jest stała)
+- $H_1$: występuje heteroskedastyczność
+
+```{r}
+bptest(model_dyn_finalny, studentize = FALSE)
+```
+
+Według testu White'a, nie ma podstaw do odrzucenia hipotezy zerowej, co wskazuje na brak heteroskedastyczności.
+
+## Badanie normalności rozkładu reszt modelu
+
+Normalność rozkładu reszt zbadano testem Shapiro-Wilka i Jarque-Bera.
+
+Test Shapiro-Wilka porównuje zgodność rozkłądu z rozkładem normalnym. Hipotezy testu Shapiro-Wilka:
+
+- $H_0$: reszty mają rozkład normalny
+- $H_1$: reszty nie mają rozkładu normalnego
+
+```{r}
+dyn_res = residuals(model_dyn_finalny)
+shapiro.test(dyn_res)
+```
+
+Odrzucono hipotezę główną, co wskazuje na brak normalności rozkładu reszt w modelu.
+
+Następnie skorzystano z testu Jarque-Bera, który bazuje na skośności i kurtozie reszt. Hipotezy testu:
+
+- $H_0$: reszty mają rozkład normalny
+- $H_1$: reszty nie mają rozkładu normalnego
+
+```{r}
+jarque.bera.test(dyn_res)
+```
+
+Test Jarque-Bera wskazał na brak normalności rozkładu reszt.
+
+Oba testy wskazały na to, że reszty nie mają rozkładu normalnego
+
+# Prezentacja ostatecznej wersji modelu dynamicznego
+
+Przy interpretacji modelu warto mieć na uwadze, że reszty w modelu nie mają rozkładu normalnego, co może nagatywnie wpływać na wyniki modelu.
+
+Ostateczny model, w którym badana jest zmiana współczynnika dzietności:
+
+**dzietność = dzietność(rok poprzedni) + wskaźnik urbanizacji + liczba przedszkoli na 10 tys. osób**
+
+```{r}
+model_dyn_finalny = plm(dzietnosc ~ dzietnosc1 + wsk_urbanizacji + przedszkola,
+                    data = dane_panel,
+                    model = "within",
+                    effect = "twoways")
+summary(model_dyn_finalny)
+```
+
+## Istotność zmiennych
+
+Zgodnie z przyjętym poziomem istotności $\alpha = 0.1$, wszystkie wymienione zmienne w modelu są istotne. Nawiększą istotnością charakteryzują się jednak stopa bezrobocia, wskaźnik urbanizacji oraz średnia cena za $m^2$ mieszkania.
+
+
+## Współczynnik determinacji $R^2$
+
+Współczynnik determinacji osiąga jedynie około 40% co znaczy, że dzietność jest objaśniana w stopniu zadowalajązym. Dodatkowo skorygowany $R^2$ osiąga wartość zbliżoną do 29%.
+
+
+## Interpretacja parametrów modelu
+Interpretacja poszczególnych zmiennych w modelu:
+
+- wzrost współczynnika dzietności w poprzednim roku o 1 jednostkę powoduje wzrost współczynnika dzietności w roku bieżącym o 0,6187
+- wzrost wskaźnika urbanizacji o 1 punkt procentowy spowoduje wzrost współczynnika dzietności o 0,0069
+- wzrost liczby przedszkoli na 10 tys. osób o 1 przedszkole spowoduje wzrost współczynnika dzietności o około 0,043
+
+
+## Efekty indywidualne
+
+Przedstawiono również na wykresie efekty indywidualne (numerki na wykresie odpowiadają poszczególnym województwom ponumerowanym w tabeli poniżej).
+
+
+## Efekty indywidualne
+
+```{r}
+fe_eff_dyn <- fixef(model_dyn_finalny, effect = "individual")
+fe_vec_dyn <- as.numeric(fe_eff_dyn)
+
+barplot(fe_vec_dyn, las=2, col="skyblue", main="Efekty indywidualne województw",
+        names.arg = 1:16,
+        xlab = "województwa",
+        ylab = "efekt indywidualny")
+
+nazwy_wojewodztw
+```
+
+Na wykresie efektów indywidualnych widać, że województwa Lubelskie (3), Małopolskie (6) oraz Świętokrzyskie (13) miały najmniejszy wpływ na dzietność, czyli ich odchylenie od średniego poziomu dzietności przewidywanego przez model było niewielkie. Województwem, które wskazuje na wyższy współczynnik dzietności w analizowanym okresie, było przede wszystkim Podkarpackie (9). Natomiast województwa Dolnośląskie (1), Śląskie (12) i Zachodniopomorskie (16) charakteryzowały się najniższymi efektami indywidualnymi, wskazującymi na niższy poziom dzietności niż średni poziom w panelu.
+
+## Efekty czasowe
+
+```{r}
+time_eff_dyn <- fixef(model_dyn_finalny, effect = "time")
+plot(as.numeric(names(time_eff_dyn)), time_eff_dyn, type="b", main="Efekty czasowe (lata)",
+     xlab = "lata",
+     ylab = "efekt czasowy")
+```
+
+W kontekście efektów czasowych wszystkie wartości były ujemne, co oznacza, że w kolejnych latach dzietność w kraju była niższa niż średni poziom przewidywany przez model. W okresie do 2017 roku zaobserwowano krótkotrwały wzrost średniej dzietności, po czym rozpoczął się spadek, który nasilił się od 2020 roku. Wydarzenia związane z pandemią COVID-19 mogły pogłębić tę tendencję, prowadząc do warunków mniej sprzyjających poczęciu potomstwa.
+
+
+# Podsumowanie
+
+Polska, jak wiele krajów Europy mierzy się z istotnym problemem dzietności. Z roku na rok współczynnik dzietności powoli zbliża się do 1, co jest znakiem o bardzo wątpliwej przyszłości starzejącego się narodu, który będzie na utrzymaniu zdecydowanie mniejszej grupy pracującej społeczeństwa. Na samą dzietność wpływ ma zarówno badane województwo jak i rok. Niektóre miejsca w Polsce mogą oferować lepsze warunki dla rodzin, przez co są bardziej skłonne do poczęcia potomstwa. Działa to również w drugą stronę. Podobnie czas, którym żyjemy może wiązać się z trudniejszymi lub lepszymi warunkami życia, co również wpływa na nasze poczucie bezpieczeństwa, bez którego mniej chętnie starać się można o potomstwo. Uwzględniono zatem w badaniu modele oparte na danych panelowych, które uwzględniają zarówno wpływ przestrzeni (przekroju), jak i czasu. 
+
+Zbudowano 2 finalne modele, z których dynamiczny był lepiej dopasowany do danych. Model FE dwukierunkowy bez uwzględnionych opóźnień wykazywał silną autokorelacją składnika losowego, co mogło negatywnie wpływać na interpretację wyników modelu. Z uwagi na fakt, że dzietność w roku bieżącym jest silnie powiązana z dzietnością w roku poprzednim, skorzystano z modelu dynamicznego FE dwukierunkowego, który uwzględniał to opóźnienie. Nie wykazał on występowania autokorelacji, ani heteroskedastyczności co w analizie sugeruje, że współczynniki modelu były obarczone mniejszym błędem. Jednakże reszty modelu nie miały rozkładu normalnego, co z drugiej strony wpływać może na mniej dokładne wyniki modelu.
